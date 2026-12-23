@@ -1,0 +1,93 @@
+# SimpleLogin with Amazon SES for inbound (ses-mail-bridge) and outbound (SES SMTP relay).
+# No inbound ports are needed at home: mail waits in SQS until the bridge picks it up.
+# Before first start, create keys:  ./init-keys.sh   (DKIM + OpenID keys in ./sl/keys)
+x-sl: &sl
+  image: simplelogin/app-ci:v4.85.2
+  restart: unless-stopped
+  volumes:
+    - ./sl:/sl
+    - ./sl/upload:/code/static/upload
+  environment: &sl-env
+    URL: ${SL_URL}
+    EMAIL_DOMAIN: ${DOMAIN}
+    SUPPORT_EMAIL: ${SUPPORT_EMAIL}
+    POSTMASTER: postmaster@${DOMAIN}
+    EMAIL_SERVERS_WITH_PRIORITY: '[(10, "inbound-smtp.${AWS_REGION}.amazonaws.com.")]'
+    DB_URI: postgresql://simplelogin:${POSTGRES_PASSWORD}@sl-db:5432/simplelogin
+    FLASK_SECRET: ${FLASK_SECRET}
+    PARTNER_API_TOKEN_SECRET: ${PARTNER_API_TOKEN_SECRET}
+    DKIM_PRIVATE_KEY_PATH: /sl/keys/dkim.key
+    OPENID_PRIVATE_KEY_PATH: /sl/keys/openid.key
+    OPENID_PUBLIC_KEY_PATH: /sl/keys/openid.pub.key
+    GNUPGHOME: /sl/pgp
+    LOCAL_FILE_UPLOAD: "true"
+    UPLOAD_DIR: /code/static/upload
+    POSTFIX_SERVER: postfix
+    POSTFIX_PORT: "25"
+    NAMESERVERS: 1.1.1.1
+    DISABLE_ONBOARDING: "true"
+    DISABLE_REGISTRATION: "false"
+
+services:
+  sl-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: simplelogin
+      POSTGRES_DB: simplelogin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [./pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U simplelogin -d simplelogin"]
+      interval: 10s
+      retries: 10
+
+  sl-migration:
+    <<: *sl
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on: {sl-db: {condition: service_healthy}}
+
+  sl-init:
+    <<: *sl
+    command: ["python", "init_app.py"]
+    restart: "no"
+    depends_on: {sl-migration: {condition: service_completed_successfully}}
+
+  sl-app:
+    <<: *sl
+    ports: ["7777:7777"]          # put a TLS reverse proxy in front of this
+    depends_on: {sl-init: {condition: service_completed_successfully}}
+
+  sl-email:
+    <<: *sl
+    command: ["python", "email_handler.py"]
+    depends_on: {sl-init: {condition: service_completed_successfully}}
+
+  sl-job-runner:
+    <<: *sl
+    command: ["python", "job_runner.py"]
+    depends_on: {sl-init: {condition: service_completed_successfully}}
+
+  postfix:
+    image: ghcr.io/sth2258/sl-postfix:0.1.0
+    restart: unless-stopped
+    environment:
+      MAIL_DOMAINS: ${DOMAIN}
+      SL_EMAIL_HANDLER: sl-email:20381
+      RELAY_HOST: ${RELAY_HOST}
+      RELAY_USERNAME: ${RELAY_USERNAME}
+      RELAY_PASSWORD: ${RELAY_PASSWORD}
+
+  ses-mail-bridge:
+    image: ghcr.io/sth2258/ses-mail-bridge:0.1.0
+    restart: unless-stopped
+    depends_on: [postfix]
+    environment:
+      SES_QUEUE_URL: ${SES_QUEUE_URL}
+      AWS_REGION: ${AWS_REGION}
+      AWS_ACCESS_KEY_ID: ${BRIDGE_AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${BRIDGE_AWS_SECRET_ACCESS_KEY}
+      MAIL_DOMAINS: ${DOMAIN}
+      SMTP_HOST: postfix
+      SMTP_PORT: "25"

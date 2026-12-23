@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SendOnlyAsYourDomain",
+      "Effect": "Allow",
+      "Action": "ses:SendRawEmail",
+      "Resource": "*",
+      "Condition": {
+        "StringLike": { "ses:FromAddress": "*@example.com" }
+      }
+    }
+  ]
+}

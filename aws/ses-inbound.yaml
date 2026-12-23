@@ -1,0 +1,185 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  ses-mail-bridge inbound plumbing: SES receipt rule -> S3 (encrypted, private, auto-expiring)
+  + SNS -> SQS (with dead-letter queue), and a least-privilege IAM user for the bridge.
+  Deploy in a region that supports SES email receiving (e.g. us-east-1, us-west-2, eu-west-1).
+
+Parameters:
+  Domain:
+    Type: String
+    Description: Domain to receive mail for (must be a verified SES identity), e.g. example.com
+  RuleSetName:
+    Type: String
+    Default: ses-mail-bridge
+    Description: >-
+      Receipt rule set to create. Only one rule set can be active per region; if you already
+      have an active one, set CreateRuleSet=false and add the rule to it.
+  CreateRuleSet:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "true"
+  RetentionDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    Description: Days to keep raw messages in S3 (safety net for re-delivery)
+
+Conditions:
+  MakeRuleSet: !Equals [!Ref CreateRuleSet, "true"]
+
+Resources:
+  MailBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-raw-mail
+            Status: Enabled
+            ExpirationInDays: !Ref RetentionDays
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}
+
+  MailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref MailBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowSESPuts
+            Effect: Allow
+            Principal: {Service: ses.amazonaws.com}
+            Action: s3:PutObject
+            Resource: !Sub "${MailBucket.Arn}/inbound/*"
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+              ArnLike: {"aws:SourceArn": !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:receipt-rule-set/${RuleSetName}:receipt-rule/*"}
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt MailBucket.Arn, !Sub "${MailBucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+
+  MailTopic:
+    Type: AWS::SNS::Topic
+
+  MailTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref MailTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowSESPublish
+            Effect: Allow
+            Principal: {Service: ses.amazonaws.com}
+            Action: sns:Publish
+            Resource: !Ref MailTopic
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  MailQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600   # 14 days: mail waits this long if your server is offline
+      VisibilityTimeout: 120
+      ReceiveMessageWaitTimeSeconds: 20
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 10
+
+  MailQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref MailQueue]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowTopic
+            Effect: Allow
+            Principal: {Service: sns.amazonaws.com}
+            Action: sqs:SendMessage
+            Resource: !GetAtt MailQueue.Arn
+            Condition: {ArnEquals: {"aws:SourceArn": !Ref MailTopic}}
+
+  MailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref MailTopic
+      Protocol: sqs
+      Endpoint: !GetAtt MailQueue.Arn
+      RawMessageDelivery: true
+
+  RuleSet:
+    Type: AWS::SES::ReceiptRuleSet
+    Condition: MakeRuleSet
+    Properties:
+      RuleSetName: !Ref RuleSetName
+
+  ReceiptRule:
+    Type: AWS::SES::ReceiptRule
+    DependsOn: [MailBucketPolicy, MailTopicPolicy]
+    Properties:
+      RuleSetName: !If [MakeRuleSet, !Ref RuleSet, !Ref RuleSetName]
+      Rule:
+        Name: !Sub "to-bridge-${AWS::StackName}"
+        Enabled: true
+        ScanEnabled: true
+        TlsPolicy: Optional
+        Recipients: [!Ref Domain]
+        Actions:
+          - S3Action:
+              BucketName: !Ref MailBucket
+              ObjectKeyPrefix: inbound/
+              TopicArn: !Ref MailTopic
+
+  BridgeUser:
+    Type: AWS::IAM::User
+    Properties:
+      Path: /ses-mail-bridge/
+      Policies:
+        - PolicyName: ses-mail-bridge
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:ChangeMessageVisibility, sqs:GetQueueAttributes]
+                Resource: !GetAtt MailQueue.Arn
+              - Effect: Allow
+                Action: [s3:GetObject, s3:DeleteObject]
+                Resource: !Sub "${MailBucket.Arn}/inbound/*"
+
+Outputs:
+  QueueUrl:
+    Description: Value for SES_QUEUE_URL
+    Value: !Ref MailQueue
+  DeadLetterQueueUrl:
+    Value: !Ref DeadLetterQueue
+  BucketName:
+    Value: !Ref MailBucket
+  BridgeUserName:
+    Description: Create an access key for this user (aws iam create-access-key --user-name ...)
+    Value: !Ref BridgeUser
+  ActivateRuleSet:
+    Description: Run once if this rule set is not active yet
+    Value: !Sub "aws ses set-active-receipt-rule-set --rule-set-name ${RuleSetName} --region ${AWS::Region}"
+  MxRecord:
+    Description: MX record to publish for the domain
+    Value: !Sub "10 inbound-smtp.${AWS::Region}.amazonaws.com"
