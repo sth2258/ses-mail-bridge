@@ -100,7 +100,7 @@ request production access to send to arbitrary recipients.
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | | Or any other boto3 credential source (instance role, profile) |
 | `DELETE_FROM_S3` | `false` | Delete the raw message from S3 right after delivery instead of waiting for the lifecycle rule |
 | `VISIBILITY_TIMEOUT` | `120` | Seconds before a failed delivery is retried |
-| `HEALTH_PORT` | `8080` | `GET /healthz` returns 200 while SQS polling works |
+| `HEALTH_PORT` | `8080` | `GET /healthz`: polling loop alive (for container healthchecks, works without AWS). `GET /readyz`: last SQS poll succeeded |
 | `LOG_LEVEL` | `INFO` | |
 
 How failures are handled:
@@ -115,11 +115,16 @@ How failures are handled:
 | `MAIL_DOMAINS` | required | Comma-separated alias domains |
 | `MAIL_HOSTNAME` | first domain | HELO/banner name |
 | `SL_EMAIL_HANDLER` | `sl-email:20381` | SimpleLogin's email handler |
-| `TRUSTED_NETWORKS` | `127.0.0.0/8 172.16.0.0/12` | Networks allowed to send outbound through this Postfix |
+| `TRUSTED_NETWORKS` | `127.0.0.0/8 172.16.0.0/12` | Networks allowed to send outbound, on the submission port only |
+| `SUBMISSION_PORT` | `10025` | Internal port SimpleLogin sends outbound mail through (`POSTFIX_PORT`). **Never publish it.** |
 | `RELAY_HOST` | direct delivery | Smarthost, e.g. `[email-smtp.us-east-1.amazonaws.com]:587` |
 | `RELAY_USERNAME` / `RELAY_PASSWORD` / `RELAY_PASSWORD_FILE` | | SMTP AUTH for the smarthost |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | | Enables STARTTLS for inbound SMTP, if you also accept mail directly |
 | `MESSAGE_SIZE_LIMIT` | `26214400` | Bytes |
+
+Port 25 only accepts mail **for** `MAIL_DOMAINS` and never relays, so it is safe to expose or to point
+ses-mail-bridge at. Outbound relaying is only possible on `SUBMISSION_PORT` from `TRUSTED_NETWORKS`.
+Mount a volume at `/var/spool/postfix` so deferred mail survives container re-creation.
 
 ## Limits
 

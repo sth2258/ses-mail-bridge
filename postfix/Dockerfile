@@ -8,7 +8,8 @@ RUN apt-get update \
  && postconf -F '*/*/chroot = n'
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod 755 /entrypoint.sh
-EXPOSE 25
+EXPOSE 25 10025
+VOLUME /var/spool/postfix
 # Postfix's master process must start as root; it drops privileges for its workers.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD postfix status || exit 1
 ENTRYPOINT ["/entrypoint.sh"]

@@ -49,6 +49,7 @@ class Bridge:
         self.s3 = s3 or boto3.client("s3", region_name=cfg.region)
         self.smtp_factory = smtp_factory
         self.last_poll_ok = 0.0
+        self.last_attempt = time.time()
         self.stopping = threading.Event()
 
     def wanted(self, recipient):
@@ -92,6 +93,7 @@ class Bridge:
         return True
 
     def poll_once(self):
+        self.last_attempt = time.time()
         resp = self.sqs.receive_message(QueueUrl=self.cfg.queue_url, MaxNumberOfMessages=10,
                                         WaitTimeSeconds=20, VisibilityTimeout=self.cfg.visibility_timeout)
         self.last_poll_ok = time.time()
@@ -119,17 +121,24 @@ class Bridge:
                 self.poll_once()
             except Exception as e:
                 log.error("SQS receive failed: %s", e)
+                self.last_attempt = time.time()
                 self.stopping.wait(15)
 
 
 def serve_health(bridge, port):
+    """/healthz: the polling loop is alive (works without AWS access, used by container healthchecks).
+    /readyz: the last SQS poll succeeded within 90 seconds (AWS credentials and queue are working)."""
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            healthy = time.time() - bridge.last_poll_ok < 90
-            code = 200 if self.path == "/healthz" and healthy else (503 if self.path == "/healthz" else 404)
+            now = time.time()
+            checks = {"/healthz": now - bridge.last_attempt < 90, "/readyz": now - bridge.last_poll_ok < 90}
+            if self.path not in checks:
+                code = 404
+            else:
+                code = 200 if checks[self.path] else 503
             self.send_response(code)
             self.end_headers()
-            self.wfile.write(b"ok\n" if code == 200 else b"unhealthy\n")
+            self.wfile.write(b"ok\n" if code == 200 else b"unavailable\n")
 
         def log_message(self, *args):
             pass

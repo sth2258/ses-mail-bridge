@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 examples/simplelogin/sl/
 examples/simplelogin/pgdata/
+examples/simplelogin/postfix-spool/

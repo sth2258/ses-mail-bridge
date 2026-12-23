@@ -23,7 +23,7 @@ x-sl: &sl
     LOCAL_FILE_UPLOAD: "true"
     UPLOAD_DIR: /code/static/upload
     POSTFIX_SERVER: postfix
-    POSTFIX_PORT: "25"
+    POSTFIX_PORT: "10025"         # sl-postfix's internal submission port (outbound)
     NAMESERVERS: 1.1.1.1
     DISABLE_ONBOARDING: "true"
     DISABLE_REGISTRATION: "false"
@@ -72,6 +72,7 @@ services:
   postfix:
     image: ghcr.io/sth2258/sl-postfix:0.1.0
     restart: unless-stopped
+    volumes: [./postfix-spool:/var/spool/postfix]
     environment:
       MAIL_DOMAINS: ${DOMAIN}
       SL_EMAIL_HANDLER: sl-email:20381

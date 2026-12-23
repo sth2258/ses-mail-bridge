@@ -6,7 +6,12 @@
 # Optional:
 #   MAIL_HOSTNAME       FQDN used in HELO/banner (default: first domain)
 #   SL_EMAIL_HANDLER    host:port of SimpleLogin's email handler (default: sl-email:20381)
-#   TRUSTED_NETWORKS    networks allowed to relay outbound (default: 127.0.0.0/8 172.16.0.0/12)
+#   TRUSTED_NETWORKS    networks allowed to send outbound via the internal submission port
+#                       (default: 127.0.0.0/8 172.16.0.0/12)
+#   SUBMISSION_PORT     internal port for SimpleLogin's outbound mail (default 10025). Never publish it.
+#
+# Port 25 only accepts mail FOR the configured domains (it never relays), so it is safe to expose.
+# Outbound relaying happens only on SUBMISSION_PORT, and only for TRUSTED_NETWORKS.
 #   RELAY_HOST          outbound smarthost, e.g. [email-smtp.us-east-1.amazonaws.com]:587 (default: direct delivery)
 #   RELAY_USERNAME / RELAY_PASSWORD (or RELAY_PASSWORD_FILE)  SMTP AUTH for RELAY_HOST
 #   TLS_CERT_FILE / TLS_KEY_FILE   enable STARTTLS for inbound SMTP
@@ -37,7 +42,8 @@ pc "inet_interfaces = all"
 pc "inet_protocols = ipv4"
 pc "maillog_file = /dev/stdout"
 pc "smtputf8_enable = no"
-pc "mynetworks = ${TRUSTED_NETWORKS:-127.0.0.0/8 172.16.0.0/12}"
+# Port 25 trusts nothing but loopback; trusted networks are applied to the submission port only.
+pc "mynetworks = 127.0.0.0/8"
 pc "relay_domains = $(echo "$DOMAINS" | tr ' ' ',')"
 pc "transport_maps = inline:{${TRANSPORTS# }}"
 pc "smtp_tls_policy_maps = inline:{ [$H_HOST]:$H_PORT=none }"
@@ -80,6 +86,19 @@ pc "smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination"
 pc "smtpd_client_connection_rate_limit = 30"
 pc "anvil_rate_time_unit = 60s"
 
+# Internal submission service for SimpleLogin's outbound mail.
+SUB=${SUBMISSION_PORT:-10025}
+TRUSTED=$(echo "${TRUSTED_NETWORKS:-127.0.0.0/8 172.16.0.0/12}" | tr ', ' '\n\n' | grep -v '^$' | paste -sd, -)  # -P values cannot contain spaces
+postconf -M "$SUB/inet=$SUB inet n - n - - smtpd"
+postconf -P "$SUB/inet/mynetworks=$TRUSTED" \
+  "$SUB/inet/smtpd_relay_restrictions=permit_mynetworks,reject" \
+  "$SUB/inet/smtpd_recipient_restrictions=permit_mynetworks,reject" \
+  "$SUB/inet/smtpd_client_restrictions=permit_mynetworks,reject" \
+  "$SUB/inet/syslog_name=postfix/submission-internal"
+
+# Queue directories may live on a fresh volume (/var/spool/postfix): create and fix them.
+postfix post-install create-missing >/dev/null 2>&1 || true
+postfix set-permissions >/dev/null 2>&1 || true
 newaliases 2>/dev/null || true
-echo "sl-postfix: domains=[$DOMAINS] handler=$HANDLER relay=${RELAY_HOST:-direct}"
+echo "sl-postfix: domains=[$DOMAINS] handler=$HANDLER relay=${RELAY_HOST:-direct} submission=:$SUB trusted=[$TRUSTED]"
 exec postfix start-fg

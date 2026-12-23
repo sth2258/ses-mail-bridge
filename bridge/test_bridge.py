@@ -110,5 +110,27 @@ class BridgeTests(unittest.TestCase):
         self.assertGreater(b.last_poll_ok, 0)
 
 
+class HealthTests(unittest.TestCase):
+    def test_healthz_is_liveness_and_readyz_needs_successful_poll(self):
+        import urllib.request, urllib.error
+        from bridge import serve_health
+        b, sqs, _ = make()
+        server = serve_health(b, 0)
+        port = server.server_address[1]
+
+        def status(path):
+            try:
+                return urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=3).status
+            except urllib.error.HTTPError as e:
+                return e.code
+        self.assertEqual(status("/healthz"), 200)
+        self.assertEqual(status("/readyz"), 503)
+        sqs.receive_message.return_value = {}
+        b.poll_once()
+        self.assertEqual(status("/readyz"), 200)
+        self.assertEqual(status("/nope"), 404)
+        server.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()
