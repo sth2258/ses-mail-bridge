@@ -26,7 +26,9 @@ HANDLER=${SL_EMAIL_HANDLER:-sl-email:20381}
 H_HOST=${HANDLER%:*}
 H_PORT=${HANDLER##*:}
 TRANSPORTS=""
-for d in $DOMAINS; do TRANSPORTS="$TRANSPORTS $d=smtp:[$H_HOST]:$H_PORT"; done
+# Deliveries to SimpleLogin use their own transport with soft_bounce, so a restarting email handler
+# (DNS name briefly missing, connection refused, 5xx) defers mail for retry instead of bouncing it.
+for d in $DOMAINS; do TRANSPORTS="$TRANSPORTS $d=slhandler:[$H_HOST]:$H_PORT"; done
 
 pc() { postconf -e "$1"; }
 pc "compatibility_level = 3.6"
@@ -85,6 +87,9 @@ pc "smtpd_recipient_restrictions = permit_mynetworks, reject_unauth_destination,
 pc "smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination"
 pc "smtpd_client_connection_rate_limit = 30"
 pc "anvil_rate_time_unit = 60s"
+
+postconf -M "slhandler/unix=slhandler unix - - n - - smtp"
+postconf -P "slhandler/unix/soft_bounce=yes" "slhandler/unix/syslog_name=postfix/slhandler"
 
 # Internal submission service for SimpleLogin's outbound mail.
 SUB=${SUBMISSION_PORT:-10025}
