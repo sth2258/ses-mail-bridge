@@ -39,7 +39,7 @@ class FakeSMTP:
         return False
 
     def ehlo(self, name):
-        pass
+        self.helo = name
 
     def sendmail(self, sender, rcpts, raw):
         self.sent.append((sender, rcpts, raw))
@@ -57,6 +57,16 @@ def make(domains="example.com", delete="false"):
 
 
 class BridgeTests(unittest.TestCase):
+    def test_default_helo_is_fqdn_under_first_domain(self):
+        b, _, _ = make(domains="zeta.org, example.com")
+        b.handle(notification(["a@example.com"]))
+        self.assertEqual(FakeSMTP.instances[0].helo, "ses-mail-bridge.example.com")
+
+    def test_default_helo_without_domains_and_override(self):
+        base = {"SES_QUEUE_URL": "q", "SMTP_HOST": "h"}
+        self.assertEqual(Config(base).smtp_helo, "ses-mail-bridge.localdomain")
+        self.assertEqual(Config({**base, "SMTP_HELO": "mx.example.net"}).smtp_helo, "mx.example.net")
+
     def test_delivers_with_envelope_and_filters_domains(self):
         b, _, s3 = make()
         self.assertTrue(b.handle(notification(["a@example.com", "b@other.net"])))

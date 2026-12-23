@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import boto3
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 log = logging.getLogger("ses-mail-bridge")
 
@@ -35,7 +35,11 @@ class Config:
         self.domains = {d.strip().lower().lstrip("@") for d in domains.split(",") if d.strip()}
         self.smtp_host = env["SMTP_HOST"]
         self.smtp_port = int(env.get("SMTP_PORT", "25"))
-        self.smtp_helo = env.get("SMTP_HELO", "ses-mail-bridge")
+        # Postfix-style servers reject a HELO that is not a fully qualified name (reject_non_fqdn_helo_hostname)
+        # unless the client is trusted, and the bridge drops mail on a permanent rejection, so the default must be
+        # an FQDN. Use a name under the first mail domain; it only has to be well-formed, not resolvable.
+        first = min(self.domains) if self.domains else "localdomain"
+        self.smtp_helo = env.get("SMTP_HELO") or f"ses-mail-bridge.{first}"
         self.delete_from_s3 = env.get("DELETE_FROM_S3", "false").lower() in ("1", "true", "yes")
         self.health_port = int(env.get("HEALTH_PORT", "8080"))
         self.visibility_timeout = int(env.get("VISIBILITY_TIMEOUT", "120"))

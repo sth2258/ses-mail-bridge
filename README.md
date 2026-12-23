@@ -96,6 +96,7 @@ request production access to send to arbitrary recipients.
 | `SMTP_HOST` | required | Server to deliver to |
 | `SMTP_PORT` | `25` | |
 | `MAIL_DOMAINS` | all | Comma-separated recipient domains to deliver. Others are skipped. |
+| `SMTP_HELO` | `ses-mail-bridge.<first mail domain>` (or `ses-mail-bridge.localdomain`) | EHLO name. Keep it a fully qualified name: Postfix rejects non-FQDN names from untrusted clients, and the bridge drops mail that gets a permanent rejection |
 | `AWS_REGION` | `us-east-1` | |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | | Or any other boto3 credential source (instance role, profile) |
 | `DELETE_FROM_S3` | `false` | Delete the raw message from S3 right after delivery instead of waiting for the lifecycle rule |
