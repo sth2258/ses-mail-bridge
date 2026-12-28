@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - id: meta
-        uses: dependabot/fetch-metadata@v2
+        uses: dependabot/fetch-metadata@v3
       # Auto-merge waits for the required CI checks (branch protection on main).
       # Docker base images: patch only (python 3.13 -> 3.15 counts as "minor" but is a new runtime).
       - if: >-

@@ -15,7 +15,7 @@ jobs:
       release: ${{ steps.diff.outputs.release }}
       version: ${{ steps.next.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: {fetch-depth: 0}
       - id: next
         run: |
@@ -54,7 +54,7 @@ jobs:
           echo "release=$release" >> "$GITHUB_OUTPUT"
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
       - if: steps.diff.outputs.release == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with: {name: notes, path: notes.md}
   publish:
     needs: check
@@ -67,7 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {contents: write}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: notes}
       # Created with GITHUB_TOKEN, so this tag does not trigger release.yml a second time.
       - run: gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
