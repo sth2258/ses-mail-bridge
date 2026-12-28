@@ -1,4 +1,4 @@
-FROM python:3.13-slim
+FROM python:3.15-slim
 LABEL org.opencontainers.image.title="ses-mail-bridge" \
       org.opencontainers.image.description="Deliver mail received by Amazon SES (S3 + SQS) to a local SMTP server" \
       org.opencontainers.image.licenses="MIT"
