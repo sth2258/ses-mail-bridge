@@ -24,4 +24,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
-        with: {context: "${{ matrix.image }}", push: false}
+        with: {context: "${{ matrix.image }}", push: false, load: true, tags: "ci-${{ matrix.image }}"}
+      # Run the unit tests with the image's own Python and packages, so base-image bumps are tested.
+      - if: matrix.image == 'bridge'
+        run: >-
+          docker run --rm --user 0 --entrypoint python
+          -v "$PWD/bridge/test_bridge.py:/app/test_bridge.py:ro" -w /app
+          ci-bridge -m unittest -v test_bridge
