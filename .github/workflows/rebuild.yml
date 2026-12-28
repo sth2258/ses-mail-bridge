@@ -1,0 +1,76 @@
+name: weekly rebuild
+# Rebuilds both images from fresh base images every week. If any OS or Python package differs from the
+# latest release, or bridge/ or postfix/ changed since it, a new patch release is published (and the
+# TrueNAS catalog bot picks it up from there).
+on:
+  schedule: [{cron: "17 6 * * 1"}]
+  workflow_dispatch:
+    inputs:
+      force: {description: "Release even if nothing changed", type: boolean, default: false}
+permissions: {contents: read}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.diff.outputs.release }}
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - id: next
+        run: |
+          last=$(git tag --list 'v*.*.*' --sort=-v:refname | head -1)
+          [ -n "$last" ] || { echo "::error::no release tag found"; exit 1; }
+          IFS=. read -r major minor patch <<< "${last#v}"
+          echo "last=${last#v}" >> "$GITHUB_OUTPUT"
+          echo "version=$major.$minor.$((patch + 1))" >> "$GITHUB_OUTPUT"
+      - id: diff
+        env:
+          LAST: ${{ steps.next.outputs.last }}
+          OWNER: ${{ github.repository_owner }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          release=false
+          echo "## Changes since v$LAST" > notes.md
+          if ! git diff --quiet "v$LAST" HEAD -- bridge postfix; then
+            release=true
+            { echo; echo "### Source changes"; git log --oneline "v$LAST..HEAD" -- bridge postfix; } >> notes.md
+          fi
+          packages() {
+            docker run --rm --user 0 --entrypoint sh "$1" -c \
+              'dpkg-query -W -f "\${Package} \${Version}\n"; if command -v pip >/dev/null; then pip freeze 2>/dev/null; fi' | sort
+          }
+          for pair in bridge:ses-mail-bridge postfix:sl-postfix; do
+            ctx=${pair%%:*}; name=${pair#*:}
+            docker build -q --pull --no-cache -t "fresh-$ctx" "$ctx" > /dev/null
+            packages "ghcr.io/$OWNER/$name:$LAST" > old.txt
+            packages "fresh-$ctx" > new.txt
+            if ! cmp -s old.txt new.txt; then
+              release=true
+              { echo; echo "### $name package updates"; echo '```'; diff old.txt new.txt | grep '^[<>]' || true; echo '```'; } >> notes.md
+            fi
+          done
+          [ "$FORCE" = true ] && release=true
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - if: steps.diff.outputs.release == 'true'
+        uses: actions/upload-artifact@v4
+        with: {name: notes, path: notes.md}
+  publish:
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    permissions: {contents: read, packages: write}
+    uses: ./.github/workflows/release.yml
+    with: {version: "${{ needs.check.outputs.version }}"}
+  tag:
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: notes}
+      # Created with GITHUB_TOKEN, so this tag does not trigger release.yml a second time.
+      - run: gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

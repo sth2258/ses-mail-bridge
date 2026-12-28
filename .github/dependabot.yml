@@ -1,0 +1,17 @@
+# Weekly dependency updates. Minor and patch updates are merged automatically once CI passes
+# (see workflows/dependabot-automerge.yml); major updates wait for a human.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /bridge
+    schedule: {interval: weekly, day: sunday}
+    groups:
+      python: {patterns: ["*"]}
+  - package-ecosystem: docker
+    directories: [/bridge, /postfix]
+    schedule: {interval: weekly, day: sunday}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly, day: sunday}
+    groups:
+      actions: {patterns: ["*"]}
