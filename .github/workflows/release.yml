@@ -1,6 +1,10 @@
 name: release
 on:
   push: {tags: ["v*.*.*"]}
+  # Called by the weekly rebuild with the next patch version.
+  workflow_call:
+    inputs:
+      version: {type: string, required: true, description: "Version without the leading v, e.g. 0.1.2"}
 permissions: {contents: read, packages: write}
 jobs:
   publish:
@@ -20,13 +24,16 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+          # A tag push takes the version from the tag; a workflow_call passes it in.
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ inputs.version && format('v{0}', inputs.version) || '' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ inputs.version && format('v{0}', inputs.version) || '' }}
       - uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
           platforms: linux/amd64,linux/arm64
+          pull: true
+          no-cache: true
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
