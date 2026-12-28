@@ -7,8 +7,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.13"}
       - run: pip install -r bridge/requirements.txt
       - run: python -m unittest -v test_bridge
@@ -21,9 +21,9 @@ jobs:
     strategy:
       matrix: {image: [bridge, postfix]}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
         with: {context: "${{ matrix.image }}", push: false, load: true, tags: "ci-${{ matrix.image }}"}
       # Run the unit tests with the image's own Python and packages, so base-image bumps are tested.
       - if: matrix.image == 'bridge'
